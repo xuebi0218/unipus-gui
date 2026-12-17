@@ -1,0 +1,21 @@
+# 仓库只收源码、测试与界面素材（白名单模式），
+# 本地 cookie、账号存档、日志、截图、探针脚本、参考资料、打包产物一律不入库。
+*
+!.gitignore
+!README.md
+!app.py
+!build.py
+!cli.py
+!ui_assets.py
+!unipus/
+!unipus/*.py
+!tests/
+!tests/*.py
+!assets/
+!assets/chibi_*.png
+!assets/wave_*.png
+!assets/pet_*.png
+!assets/mascot.png
+!assets/header_banner.png
+!assets/donate_qr.jpg
+!assets/manifest.json

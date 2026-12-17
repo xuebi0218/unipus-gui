@@ -1,0 +1,55 @@
+{
+  "chibi": [
+    "chibi_0.png",
+    "chibi_1.png",
+    "chibi_2.png",
+    "chibi_3.png",
+    "chibi_4.png",
+    "chibi_5.png"
+  ],
+  "wave": [
+    "wave_0.png",
+    "wave_1.png",
+    "wave_2.png",
+    "wave_3.png"
+  ],
+  "mascot": "mascot.png",
+  "header_banner": "header_banner.png",
+  "pet": {
+    "idle": [
+      "pet_idle_00.png",
+      "pet_idle_01.png",
+      "pet_idle_02.png",
+      "pet_idle_03.png",
+      "pet_idle_04.png",
+      "pet_idle_05.png"
+    ],
+    "waving": [
+      "pet_waving_00.png",
+      "pet_waving_01.png",
+      "pet_waving_02.png",
+      "pet_waving_03.png"
+    ],
+    "running": [
+      "pet_running_00.png",
+      "pet_running_01.png",
+      "pet_running_02.png",
+      "pet_running_03.png",
+      "pet_running_04.png",
+      "pet_running_05.png"
+    ],
+    "waiting": [
+      "pet_waiting_00.png",
+      "pet_waiting_01.png",
+      "pet_waiting_02.png",
+      "pet_waiting_03.png",
+      "pet_waiting_04.png",
+      "pet_waiting_05.png"
+    ]
+  },
+  "frame_ms": {
+    "chibi": 180,
+    "wave": 150,
+    "pet": 110
+  }
+}
