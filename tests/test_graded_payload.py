@@ -39,13 +39,13 @@ def vocabulary(eid):
     )
 
 
-def run(elements):
+def run(elements, keys=None):
     # 只替换会联网的三个接口，其他逻辑走真实代码
     original_fetch = api.fetch_content
     original_key = api.answer_key
     original_parse = api.parse_elements
     api.fetch_content = lambda client, course_id, group_id: (json.dumps([]), "")
-    api.answer_key = lambda client, course_id, group_id: {}
+    api.answer_key = lambda client, course_id, group_id: keys or {}
     api.parse_elements = lambda plain: elements
     try:
         return api.graded_payload(object(), "course", "group", 1)
@@ -96,10 +96,71 @@ def test_multichoice_value_joined_with_comma():
     assert payload["submit_type"] == 1
 
 
+def test_answer_tree_matched_by_quesid_and_child_index():
+    """答案接口按 quesId 匹配元素，子题按 children 下标对齐（修复低分成因）。"""
+    el = element(
+        9000,
+        {
+            "type": "basic",
+            "category": 6,
+            "replyType": "singlechoice",
+            "children": [
+                {"replyType": "singlechoice", "answers": None, "children": []},
+                {"replyType": "singlechoice", "answers": None, "children": []},
+            ],
+            "contents": [],
+        },
+    )
+    el["quesId"] = "778899"
+    keys = {
+        "778899": {
+            "type": "basic",
+            "replyType": "singlechoice",
+            "answers": None,
+            "children": [{"answers": ["B"], "children": []}, {"answers": ["D"], "children": []}],
+        }
+    }
+    payload = run([el], keys)
+    judges = json.loads(payload["third_party_judges"])
+    assert [j["value"] for j in judges] == ["B", "D"], judges
+    children = json.loads(payload["ques_datas"][0]["answer"])["children"]
+    assert [c["value"] for c in children] == [["B"], ["D"]], children
+
+
+def test_answer_tree_multichoice_and_sequence():
+    """多选/排序子题取答案树里全部答案，而不是只取第一个。"""
+    el = element(
+        9100,
+        {
+            "type": "basic",
+            "category": 6,
+            "replyType": "multichoice",
+            "children": [
+                {"replyType": "multichoice", "answers": None, "children": []},
+                {"replyType": "sequence", "answers": None, "children": []},
+            ],
+            "contents": [],
+        },
+    )
+    keys = {
+        "9100": {
+            "children": [
+                {"answers": ["A", "C"], "children": []},
+                {"answers": ["3", "1", "2"], "children": []},
+            ]
+        }
+    }
+    payload = run([el], keys)
+    judges = json.loads(payload["third_party_judges"])
+    assert [j["value"] for j in judges] == ["A,C", "3,1,2"], judges
+
+
 def main():
     test_vocabulary_placeholder_keeps_order()
     test_vocabulary_only_is_mark_seen()
     test_multichoice_value_joined_with_comma()
+    test_answer_tree_matched_by_quesid_and_child_index()
+    test_answer_tree_multichoice_and_sequence()
     print("graded_payload tests OK")
 
 

@@ -265,24 +265,26 @@ def has_answerable(plain: str) -> bool:
 
 # ---------------- 提交 ----------------
 
-def answer_key(client: Client, course_id: str, group_id: str) -> dict[str, dict[str, Any]]:
-    """读平台的「答案与解析」接口，返回 {题目 id: 题目节点}。
+def parse_answer_entries(plain: str) -> dict[str, dict[str, Any]]:
+    """解析「答案与解析」接口明文，返回 {quesId: 答案题目树}。
 
-    节点里 `answers` 就是标准答案（如 ["A"]），主观题则带 `analysis` 参考解析。
+    接口 data 是一条数组，每条形如 {"id": <题目 quesId>, "content": "<带 answers 的题目树 JSON>"}。
+    这里的 id 对应内容接口里元素的 `quesId`（不是元素 id），子题按 `children` 下标一一对应。
     """
-    url = f"{endpoints.BASE_UCONTENT}/course/api/v3/answer/{course_id}/{group_id}"
-    body = client.get_json(url)
-    raw = str(body.get("data") or "")
-    if not raw:
-        return {}
-    plain = decrypt_content(raw, str(body.get("k") or "")) if raw.startswith("unipus.") else raw
     found: dict[str, dict[str, Any]] = {}
 
     def visit(node: Any) -> None:
         if isinstance(node, dict):
-            node_id = node.get("id")
-            if node_id and ("answers" in node or "analysis" in node or "options" in node):
-                found[str(node_id)] = node
+            entry_id = node.get("id")
+            content = node.get("content")
+            if isinstance(content, str) and content.strip()[:1] in ("{", "["):
+                try:
+                    content = json.loads(content)
+                except json.JSONDecodeError:
+                    content = None
+            if entry_id is not None and isinstance(content, dict):
+                found[str(entry_id)] = content
+                return
             for value in node.values():
                 visit(value)
         elif isinstance(node, list):
@@ -298,7 +300,18 @@ def answer_key(client: Client, course_id: str, group_id: str) -> dict[str, dict[
         visit(json.loads(plain))
     except json.JSONDecodeError:
         return {}
-    return {qid: node for qid, node in found.items() if node.get("answers") or node.get("analysis")}
+    return found
+
+
+def answer_key(client: Client, course_id: str, group_id: str) -> dict[str, dict[str, Any]]:
+    """读平台的「答案与解析」接口，返回 {题目 quesId: 答案题目树（带 answers）}。"""
+    url = f"{endpoints.BASE_UCONTENT}/course/api/v3/answer/{course_id}/{group_id}"
+    body = client.get_json(url)
+    raw = str(body.get("data") or "")
+    if not raw:
+        return {}
+    plain = decrypt_content(raw, str(body.get("k") or "")) if raw.startswith("unipus.") else raw
+    return parse_answer_entries(plain)
 
 
 def answer_key_payload(nodes: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -326,11 +339,10 @@ def answer_key_payload(nodes: dict[str, dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _graded_leaf(node: dict[str, Any], keys: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """一道子题的作答结构：选项题取标准答案；主观题退用解析文本。"""
-    qid = str(node.get("id") or "")
-    info = keys.get(qid) or {}
-    raw_answers = node.get("answers") or info.get("answers") or []
+def _graded_leaf(node: dict[str, Any], info: dict[str, Any] | None = None) -> dict[str, Any]:
+    """一道子题的作答结构：优先用答案解析树里的标准答案；没有就退回解析文本/第一个选项。"""
+    info = info if isinstance(info, dict) else {}
+    raw_answers = info.get("answers") or node.get("answers") or []
     answers = [str(a) for a in raw_answers if a is not None]
     if not answers:
         analysis = info.get("analysis") or node.get("analysis") or ""
@@ -348,7 +360,7 @@ def _graded_leaf(node: dict[str, Any], keys: dict[str, dict[str, Any]]) -> dict[
     if not answers and reply_type in ("text-area", "text", "discussion"):
         # 有些反思框没有标准答案，平台又不让空着提交
         answers = ["I have completed this task."]
-    if reply_type == "multichoice":
+    if reply_type in ("multichoice", "sequence"):
         value = answers
     elif answers:
         value = [answers[0]]
@@ -357,12 +369,20 @@ def _graded_leaf(node: dict[str, Any], keys: dict[str, dict[str, Any]]) -> dict[
     return {"value": value, "isDone": True}
 
 
-def _graded_answer_node(node: dict[str, Any], keys: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """递归拼出 answer.children 里的节点结构。"""
+def _graded_answer_node(node: dict[str, Any], ans_node: dict[str, Any] | None = None) -> dict[str, Any]:
+    """递归拼出 answer.children 里的节点结构，答案树按 children 下标对齐。"""
+    ans_node = ans_node if isinstance(ans_node, dict) else {}
     children = node.get("children") or []
+    ans_children = ans_node.get("children") or []
     if children:
-        return {"value": [], "children": [_graded_answer_node(ch, keys) for ch in children]}
-    return _graded_leaf(node, keys)
+        return {
+            "value": [],
+            "children": [
+                _graded_answer_node(ch, ans_children[i] if i < len(ans_children) else None)
+                for i, ch in enumerate(children)
+            ],
+        }
+    return _graded_leaf(node, ans_node)
 
 
 def _is_study_question(node: dict[str, Any]) -> bool:
@@ -406,7 +426,12 @@ def graded_payload(
         if not isinstance(node, dict):
             continue
         children = node.get("children") or []
-        answers = [_graded_answer_node(ch, keys) for ch in children]
+        ans_root = keys.get(str(element.get("quesId") or "")) or keys.get(str(element.get("id") or "")) or {}
+        ans_children = ans_root.get("children") or []
+        answers = [
+            _graded_answer_node(ch, ans_children[i] if i < len(ans_children) else None)
+            for i, ch in enumerate(children)
+        ]
         progress: dict[str, bool] = {}
         for index, content in enumerate(node.get("contents") or []):
             if isinstance(content, dict) and content.get("type") in (1, 2):
@@ -430,15 +455,15 @@ def graded_payload(
         if _is_study_question(node):
             continue
         has_answerable = True
-        for answer in answers:
+        for index, answer in enumerate(answers):
             completed.append(True)
             value = answer.get("value") or []
+            child = children[index] if index < len(children) else {}
             judges.append(
                 {
                     "value": ",".join(str(v) for v in value) if isinstance(value, list) else str(value),
-                    "question_type": node.get("type") or "basic",
-                    "reply_type": node.get("replyType")
-                    or (children[0].get("replyType") if children else ""),
+                    "question_type": child.get("type") or node.get("type") or "basic",
+                    "reply_type": child.get("replyType") or node.get("replyType") or "",
                     "versions": versions,
                     "payloads": [],
                 }

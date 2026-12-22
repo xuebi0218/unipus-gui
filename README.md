@@ -1,4 +1,4 @@
-# UnipusGUI · U校园刷课工具 v1.8.1
+# UnipusGUI · U校园刷课工具 v1.8.2
 
 纯协议实现的 U校园（unipus.cn）学习助手，不驱动浏览器、不装插件。
 登录 → 扫描全部课程 → 自己勾选要刷的单元 → 文本/视频走 submitType=2 标记已看，答题节点提交平台标准答案（submitType=1）→ 提交后回读 state.pass 校验。
@@ -11,7 +11,7 @@
 
 ## 一、怎么用
 
-1. 双击 `dist/UnipusGUI-v1.8.1.exe`（或 `python app.py`）。
+1. 双击 `dist/UnipusGUI-v1.8.2.exe`（或 `python app.py`）。
 2. **主页 → 登录方式**：Cookie 登录（推荐）或 手机号 + 密码直登；登录后自动扫描课程，并保存最近一次登录态（cookies 存档）。
 3. **主页 → 选择课程**：下拉框切换要刷的课程，卡片只显示当前课程的总进度和待刷数量；
    点「选择单元…」弹出单元选择窗（和 Welearn 一样单独弹窗），勾好单元点「确定」生效，默认勾上所有有未完成节点的单元。
@@ -81,9 +81,11 @@ python cli.py --cookie data/cookie.json run --course COURSE_ID --only-study     
 
 答题节点（task）走浏览器同款的做卷提交：
 
-1. `GET /course/api/v3/answer/{course}/{group}` 拿到整卷解析，里面每题都带 `answers`（如 `["A"]`）。
+1. `GET /course/api/v3/answer/{course}/{group}` 拿到整卷解析：返回数组每项的 `id` 对应内容接口里元素的 **`quesId`**，`content` 才是带 `answers` 的答案题目树，子题按 `children` 下标对齐。
 2. `submitType=1`、`quesDatas` 按元素顺序**整组**组装 `answer/context/answerVersion`（单词表这类没有子题的元素也要放进去占位，少一个平台就报 `index out of range`）；`thirdPartyJudges` 每道作答子题一条（带 `value/question_type/reply_type/versions`），学习类元素（category=0、Discussion、RichTextRead）不进 `isCompleted`/`thirdPartyJudges`；题干留空的主观题补占位文本。
 3. 平台判题后回读进度接口 `state.pass`，`pass=1` 才算成功。
+
+> **1.8.2 修的低分 bug**：以前 `answer_key` 只在答案顶层节点找 `answers`，按元素 `id` / 子题 `id` 匹配，实际上子题没有 `id`、标准答案藏在 `content` 树里。结果整卷提交的都是兜底答案（单选全填 A、主观题填占位文本、其余空着），题目能过（`min_score_pct=0` 时 `pass=1`）但得分很低。现在按 `quesId` + `children` 下标取标准答案；多选/排序取全部答案。实测未做过的新题 `u3g251`：4/4 全对，`scorePct=1`，学习详情 Unit 3 首次出现成绩 3.4、总成绩 12.5→13.1。
 
 实测：unit1 的 12 元素卷（1 个单词表 + 11 题）修复后 `code=0`，`pass` 0→1；整卷被拒时不再退回 `mark_seen`（任务节点退回也判不过，只会白占配额）。只有整组全是学习内容时由 `graded_payload` 返回 `submitType=2`。文本/视频节点始终用 `submitType=2`。
 
@@ -149,8 +151,9 @@ python cli.py --cookie data/cookie.json run --course COURSE_ID --only-study     
 
 1. **答题明细是否落库未验证**：提交带标准答案后 `pass=1`，但 `/api/mobile/user_module/{course}/{group}` 回读是 `data not exist`，教师端能不能看到逐题答案还没确认。
 2. **学时按墙钟 1:1**：挂多久记多久（实测 20 秒 +21 秒），并发不叠加；刷学时模式只维持会话，不伪造时长。
-3. **班级课程**：书架课程能正常扫到（新测试账号 5 门）；`cmgt` 的班级课程接口返回空，学校若把课挂在班级下可能扫不到。
-4. **单账号**：可保存多个 Cookie 手动切换，没做多账号并发，也没做定时任务。
+3. **首次成绩不可改**：学习要求写「成绩统计方式：首次成绩」；实测对已判分的 `u1g75` 用标准答案重交，`ucontent` 的 `record_grade` 从 0.375 变 1.0，但学习详情里 Unit 1 仍是 44.6、总成绩仍是 12.5，重交不会刷新首次成绩。清空学习记录（`learningDetail/studyRecord/clearState`）需要教师端权限 `learningDetail:recordModify`，学生账号没有。脚本只能保证**之后首次提交**的单元拿到高分。
+4. **班级课程**：书架课程能正常扫到（新测试账号 5 门）；`cmgt` 的班级课程接口返回空，学校若把课挂在班级下可能扫不到。
+5. **单账号**：可保存多个 Cookie 手动切换，没做多账号并发，也没做定时任务。
 
 ---
 

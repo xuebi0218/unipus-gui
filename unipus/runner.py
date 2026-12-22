@@ -489,12 +489,14 @@ class Runner:
                     self._sleep(wait)
             except PlatformError as exc:
                 if attempt >= opts.max_retries:
+                    self._log(f"    × {leaf.tab_type} {leaf.group_id[:14]} 出错放弃：{exc}")
                     return LeafResult(
                         leaf.group_id, leaf.unit_id, leaf.tab_type, "-", False, str(exc)
                     )
                 wait = 3 * attempt + random.uniform(0, 2)
                 self._log(f"出错重试（{attempt}/{opts.max_retries}）：{exc}；{wait:.0f}s 后再来")
                 self._sleep(wait)
+        self._log(f"    × {leaf.tab_type} {leaf.group_id[:14]} 重试次数用尽")
         return LeafResult(leaf.group_id, leaf.unit_id, leaf.tab_type, "-", False, "重试次数用尽")
 
     # ---------- 学时 ----------
